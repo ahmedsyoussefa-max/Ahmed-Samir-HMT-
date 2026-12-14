@@ -4699,7 +4699,7 @@ var AK='ahmed_assets_v1';
 var COND=[['good','Good'],['bad','BAD Condition'],['vbad','Very bad Condition'],['dmg','DMG']];
 function condName(c){for(var i=0;i<COND.length;i++)if(COND[i][0]===c)return COND[i][1];return 'Good'}
 function blank(){return {seq:0,assets:[],history:[],draft:{shift:'Morning',from:'',to:'',lines:{}}}}
-function uid(d,p){d.seq=(d.seq||0)+1;return p+d.seq}
+function uid(d,p){d.seq=(d.seq||0)+1;return p+d.seq+'x'+Math.random().toString(36).slice(2,6)}
 function norm(d){
   var ch=false,out=[];
   if(!d.draft){d.draft={shift:'Morning',from:'',to:'',lines:{}};ch=true}
@@ -4753,8 +4753,8 @@ return {COND:COND,condName:condName,load:load,save:save,uid:uid,label:label,hold
 var KEY='ahmed_tp_v1',$=function(i){return document.getElementById(i)};
 var DEF=['DS Sort','DS Bulky Sort','JE Sort','JE Bulky Sort','MU New Cairo','MU Assuit','MU Mohandessin','MU Nasr','MU Maadi','MU Sharqiya','MU Daqhlia','MU Alex and Qalioubia','PUS Sort and MU','Scan Sort','5S and Handling'];
 var S=null,sel=null,view='tasks',REP=null;
-function uid(p){S.seq=(S.seq||0)+1;return p+S.seq}
-function fresh(){S={seq:0,tasks:[],agents:[],asg:{},pdas:[],migrated:1};DEF.forEach(function(n){S.tasks.push({id:uid('t'),name:n})})}
+function uid(p){S.seq=(S.seq||0)+1;return p+S.seq+'x'+Math.random().toString(36).slice(2,6)}
+function fresh(){S={seq:0,tasks:[],agents:[],asg:{},pdas:[],migrated:1};DEF.forEach(function(n,i){S.tasks.push({id:'t'+i+'xd',name:n})});save()}
 function load(){try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}if(!S||!S.tasks)fresh();if(!S.asg)S.asg={};if(!S.agents)S.agents=[];migrate()}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 var A=function(id){return S.agents.find(function(a){return a.id===id})},Tk=function(id){return S.tasks.find(function(t){return t.id===id})};
@@ -5142,6 +5142,86 @@ loadA();render();
 window.addEventListener('ax-change',function(e){if(e.detail&&e.detail.src==='as')return;loadA();render()});
 window.addEventListener('storage',function(){loadA();render()});
 document.querySelectorAll('.nv[data-v="v17"]').forEach(function(b){b.addEventListener('click',function(){loadA();render()})});
+})();
+</script>
+<script>
+/* ===== Live sync (Firebase Realtime Database, no SDK) ===== */
+(function(){
+var FB_URL='https://a-s-hmt-helper-default-rtdb.firebaseio.com';            /* <<< paste your Firebase Realtime Database URL here, e.g. https://my-app-default-rtdb.europe-west1.firebasedatabase.app */
+var ROOM='hmt-main';      /* <<< any name; everybody who uses the same URL + room sees the same data */
+if(!FB_URL)return;
+FB_URL=FB_URL.replace(/\/+$/,'');
+var NAMES=['assets','tasks'],KEY={assets:'ahmed_assets_v1',tasks:'ahmed_tp_v1'},K2N={};
+NAMES.forEach(function(n){K2N[KEY[n]]=n});
+var _set=Storage.prototype.setItem,last={assets:null,tasks:null},first={},cache={d:{},ready:0},tm={},lastKey=0,es=null;
+var num=function(id){return parseInt(String(id).slice(1),10)||0};
+var asc=function(x,y){return num(x.id)-num(y.id)||String(x.id).localeCompare(String(y.id))};
+/* status badge */
+var bd=document.createElement('div');bd.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9999;font:700 12px Arial,sans-serif;padding:5px 11px;border-radius:999px;background:var(--panel,#fff);color:var(--ink,#222);border:1px solid var(--line,#ccc);box-shadow:0 2px 8px rgba(0,0,0,.15);pointer-events:none';
+document.body.appendChild(bd);
+function badge(s){var m={live:['#16a34a','Live'],off:['#dc2626','Offline - will sync when back'],wait:['#d97706','Connecting...']}[s]||['#d97706','Connecting...'];bd.innerHTML='<span style="color:'+m[0]+'">\u25CF</span> '+m[1]}
+badge('wait');
+/* local doc <-> flat map (one entry per asset / task / agent / handover, so edits to different items never clash) */
+function flatten(n,d){var f={},k;
+  if(n==='assets'){(d.assets||[]).forEach(function(a){f['a/'+a.id]=JSON.stringify(a)});(d.history||[]).forEach(function(r){f['h/'+r.id]=JSON.stringify(r)});f.draft=JSON.stringify(d.draft||null)}
+  else{(d.tasks||[]).forEach(function(t){f['t/'+t.id]=JSON.stringify(t)});(d.agents||[]).forEach(function(a){f['g/'+a.id]=JSON.stringify(a)});var s=d.asg||{};for(k in s)f['s/'+k]=JSON.stringify(s[k])}
+  return f}
+function build(n,f,cur){var d=cur||(n==='tasks'?{seq:0,pdas:[],migrated:1}:{seq:0}),k;
+  var pick=function(p){var r=[];for(k in f)if(k.indexOf(p)===0)r.push(JSON.parse(f[k]));return r};
+  if(n==='assets'){d.assets=pick('a/').sort(asc);d.history=pick('h/').sort(function(x,y){return (y.ts||0)-(x.ts||0)});var dr=f.draft?JSON.parse(f.draft):null;if(dr)d.draft=dr;else delete d.draft}
+  else{d.tasks=pick('t/').sort(asc);d.agents=pick('g/').sort(asc);d.asg={};for(k in f)if(k.indexOf('s/')===0)d.asg[k.slice(2)]=JSON.parse(f[k])}
+  return d}
+function localDoc(n){try{return JSON.parse(localStorage.getItem(KEY[n])||'null')}catch(e){return null}}
+function localFlat(n){var d=localDoc(n);return d?flatten(n,d):{}}
+function diff(a,b){var u={},c=0,k;for(k in b)if(a[k]!==b[k]){u[k]=b[k];c++}for(k in a)if(!(k in b)){u[k]=null;c++}return c?u:null}
+function same(a,b){return !diff(a,b)}
+function fromCache(n){var o=cache.d[n]||{},f={},k,s;for(k in o){if(typeof o[k]==='string')f[k]=o[k];else if(o[k]&&typeof o[k]==='object')for(s in o[k])f[k+'/'+s]=o[k][s]}return f}
+/* send my changes */
+function sched(n,ms){clearTimeout(tm[n]);tm[n]=setTimeout(function(){push(n)},ms||350)}
+function push(n){
+  if(last[n]===null)return;
+  var u=diff(last[n],localFlat(n));if(!u)return;
+  var body={},k;for(k in u)body[n+'/'+k]=u[k];
+  fetch(FB_URL+'/'+ROOM+'.json',{method:'PATCH',body:JSON.stringify(body)}).then(function(r){
+    if(!r.ok)throw new Error(r.status);
+    for(var k in u){if(u[k]===null)delete last[n][k];else last[n][k]=u[k]}badge('live');
+  }).catch(function(){badge('off');sched(n,4000)})}
+/* receive other people's changes */
+function busy(){var e=document.activeElement;return !!(e&&/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)&&e.closest&&e.closest('#v16,#v17')&&Date.now()-lastKey<2500)}
+function write(n,f){
+  _set.call(localStorage,KEY[n],JSON.stringify(build(n,f,localDoc(n))));
+  if(n==='assets')window.dispatchEvent(new CustomEvent('ax-change',{detail:{src:'sync'}}));else window.dispatchEvent(new Event('storage'))}
+function apply(n){
+  if(!cache.ready)return;
+  var rf=fromCache(n),lf=localFlat(n);
+  if(!first[n]){
+    if(!Object.keys(rf).length){first[n]=1;last[n]={};push(n);return}
+    if(busy()){setTimeout(function(){apply(n)},900);return}
+    first[n]=1;last[n]=rf;if(!same(rf,lf))write(n,rf);return}
+  var pend=diff(last[n],lf)||{},fin={},k;
+  for(k in rf)fin[k]=rf[k];
+  for(k in pend){if(pend[k]===null)delete fin[k];else fin[k]=pend[k]}
+  if(same(fin,lf)){last[n]=rf;return}
+  if(busy()){setTimeout(function(){apply(n)},900);return}
+  last[n]=rf;write(n,fin);
+  if(Object.keys(pend).length)sched(n)}
+function setAt(o,p,v){for(var i=0;i<p.length-1;i++){if(!o[p[i]]||typeof o[p[i]]!=='object')o[p[i]]={};o=o[p[i]]}
+  var k=p[p.length-1];if(v===null||v===undefined)delete o[k];else o[k]=v}
+function ev(m){
+  var p=(m.path||'/').split('/').filter(Boolean);
+  if(m.type==='put'){if(!p.length)cache.d=(m.data&&typeof m.data==='object')?m.data:{};else setAt(cache.d,p,m.data)}
+  else if(m.data)for(var k in m.data)setAt(cache.d,p.concat(k.split('/')),m.data[k]);
+  cache.ready=1;clearTimeout(tm.rx);tm.rx=setTimeout(function(){NAMES.forEach(apply)},80)}
+function connect(){
+  try{es&&es.close()}catch(e){}
+  es=new EventSource(FB_URL+'/'+ROOM+'.json');
+  ['put','patch'].forEach(function(t){es.addEventListener(t,function(e){try{var m=JSON.parse(e.data);m.type=t;ev(m);badge('live')}catch(x){}})});
+  es.onerror=function(){badge('off');if(es.readyState===2)setTimeout(connect,5000)}}
+Storage.prototype.setItem=function(k){_set.apply(this,arguments);if(this===localStorage&&K2N[k])sched(K2N[k])};
+['keydown','input'].forEach(function(t){document.addEventListener(t,function(){lastKey=Date.now()},true)});
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&(!es||es.readyState===2))connect()});
+window.addEventListener('online',function(){if(!es||es.readyState===2)connect();NAMES.forEach(function(n){sched(n,200)})});
+connect();
 })();
 </script>
 </body>
